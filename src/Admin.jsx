@@ -1,0 +1,1102 @@
+import React, { useEffect, useState } from "react";
+import { supabase } from "./supabaseClient";
+
+function Admin() {
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [enquiries, setEnquiries] = useState([]);
+  const [filter, setFilter] = useState("All");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedEnquiry, setSelectedEnquiry] = useState(null);
+  const [loadingData, setLoadingData] = useState(false);
+  const [dashboardError, setDashboardError] = useState("");
+
+  const statuses = ["New", "Contacted", "Quoted", "Closed"];
+
+  // Check existing Supabase login session
+  useEffect(() => {
+    let mounted = true;
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted) return;
+
+      if (error) {
+        console.error("Session error:", error);
+        return;
+      }
+
+      setLoggedIn(!!data.session);
+    });
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        setLoggedIn(!!session);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Fetch enquiries from Supabase
+  useEffect(() => {
+    if (!loggedIn) return;
+
+    let cancelled = false;
+
+    async function fetchEnquiries() {
+      setLoadingData(true);
+      setDashboardError("");
+
+      const { data, error } = await supabase
+        .from("enquiries")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (cancelled) return;
+
+      if (error) {
+        console.error("Fetch error:", error);
+        setDashboardError(
+          "Unable to load enquiries. Please refresh and try again."
+        );
+      } else {
+        const formattedData = data.map(item => ({
+          ...item,
+          crossSection: item.cross_section,
+          createdAt: item.created_at,
+          date: new Date(item.created_at).toLocaleString()
+        }));
+
+        setEnquiries(formattedData);
+      }
+
+      setLoadingData(false);
+    }
+
+    fetchEnquiries();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loggedIn]);
+
+  // Supabase admin login
+  async function handleLogin(e) {
+    e.preventDefault();
+    setDashboardError("");
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password
+    });
+
+    if (error) {
+      console.error("Login error:", error);
+      setDashboardError("Invalid email or password. Please try again.");
+    }
+  }
+
+  // Update enquiry status in Supabase
+  async function updateStatus(id, newStatus) {
+    setDashboardError("");
+
+    const { error } = await supabase
+      .from("enquiries")
+      .update({ status: newStatus })
+      .eq("id", id);
+
+    if (error) {
+      console.error("Status update error:", error);
+      setDashboardError(
+        "Unable to update enquiry status. Please try again."
+      );
+      return;
+    }
+
+    setEnquiries(previous =>
+      previous.map(item =>
+        item.id === id
+          ? { ...item, status: newStatus }
+          : item
+      )
+    );
+
+    setSelectedEnquiry(previous =>
+      previous && previous.id === id
+        ? { ...previous, status: newStatus }
+        : previous
+    );
+  }
+
+  // Export enquiries as CSV
+  function downloadCSV() {
+    const headers = [
+      "Customer",
+      "Company",
+      "Email",
+      "Phone",
+      "Product",
+      "Application",
+      "Voltage",
+      "Cross Section",
+      "Quantity",
+      "Date",
+      "Status"
+    ];
+
+    const rows = filteredEnquiries.map(item => [
+      item.name,
+      item.company,
+      item.email,
+      item.phone,
+      item.product,
+      item.application,
+      item.voltage,
+      item.crossSection,
+      item.quantity,
+      item.date,
+      item.status || "New"
+    ]);
+
+    const csv = [headers, ...rows]
+      .map(row =>
+        row.map(value =>
+          `"${String(value ?? "").replace(/"/g, '""')}"`
+        ).join(",")
+      )
+      .join("\n");
+
+    const blob = new Blob(["\uFEFF" + csv], {
+      type: "text/csv;charset=utf-8;"
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "Siechem_Customer_Enquiries.csv";
+    link.click();
+
+    URL.revokeObjectURL(url);
+  }
+
+  // Logout from Supabase
+  async function logout() {
+    setDashboardError("");
+
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      console.error("Logout error:", error);
+      setDashboardError("Unable to log out. Please try again.");
+      return;
+    }
+
+    setEmail("");
+    setPassword("");
+    setEnquiries([]);
+    setSelectedEnquiry(null);
+  }
+
+  // Search and filter enquiries
+  const filteredEnquiries = enquiries.filter(item => {
+    const matchesStatus =
+      filter === "All" ||
+      (item.status || "New") === filter;
+
+    const enquiryDate = new Date(item.createdAt || item.date);
+    const validDate = !Number.isNaN(enquiryDate.getTime());
+
+    const matchesStartDate =
+      !startDate ||
+      (validDate &&
+        enquiryDate >= new Date(startDate + "T00:00:00"));
+
+    const matchesEndDate =
+      !endDate ||
+      (validDate &&
+        enquiryDate <= new Date(endDate + "T23:59:59"));
+
+    const search = searchTerm.toLowerCase();
+
+    const matchesSearch = [
+      item.name,
+      item.company,
+      item.email,
+      item.product
+    ].some(value =>
+      String(value || "").toLowerCase().includes(search)
+    );
+
+    return (
+      matchesStatus &&
+      matchesStartDate &&
+      matchesEndDate &&
+      matchesSearch
+    );
+  });
+
+  // Summary statistics
+  const countStatus = status =>
+    enquiries.filter(
+      item => (item.status || "New") === status
+    ).length;
+
+  const stats = [
+    { label: "Total Enquiries", value: enquiries.length },
+    { label: "New", value: countStatus("New") },
+    { label: "Contacted", value: countStatus("Contacted") },
+    { label: "Quoted", value: countStatus("Quoted") },
+    { label: "Closed", value: countStatus("Closed") }
+  ];
+
+  // Enquiry status chart data
+  const statusData = statuses.map(status => ({
+    label: status,
+    value: countStatus(status)
+  }));
+
+  // Product demand chart data
+  const productCounts = {};
+
+  enquiries.forEach(item => {
+    const product = item.product || "Not specified";
+    productCounts[product] =
+      (productCounts[product] || 0) + 1;
+  });
+
+  const productData = Object.entries(productCounts)
+    .map(([label, value]) => ({ label, value }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 5);
+
+  // Monthly enquiry trend for the last six months
+  const now = new Date();
+
+  const monthData = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(
+      now.getFullYear(),
+      now.getMonth() - 5 + index,
+      1
+    );
+
+    return {
+      label: date.toLocaleString("en", { month: "short" }),
+      month: date.getMonth(),
+      year: date.getFullYear(),
+      value: 0
+    };
+  });
+
+  enquiries.forEach(item => {
+    const date = new Date(item.createdAt || item.date);
+
+    if (!Number.isNaN(date.getTime())) {
+      const matchingMonth = monthData.find(month =>
+        month.month === date.getMonth() &&
+        month.year === date.getFullYear()
+      );
+
+      if (matchingMonth) {
+        matchingMonth.value++;
+      }
+    }
+  });
+
+  // Sales performance insights
+  const pendingCount =
+    countStatus("New") + countStatus("Contacted");
+
+  const convertedCount =
+    countStatus("Quoted") + countStatus("Closed");
+
+  const conversionRate = enquiries.length
+    ? Math.round(
+        (convertedCount / enquiries.length) * 100
+      )
+    : 0;
+
+  const mostRequested = productData.length
+    ? productData[0].label
+    : "No data yet";
+
+  const maxStatus = Math.max(
+    1,
+    ...statusData.map(item => item.value)
+  );
+
+  const maxProduct = Math.max(
+    1,
+    ...productData.map(item => item.value)
+  );
+
+  const maxMonth = Math.max(
+    1,
+    ...monthData.map(item => item.value)
+  );
+
+  // Dashboard styles
+  const styles = {
+    page: {
+      minHeight: "100vh",
+      background: "#f5f8fc",
+      padding: "40px 6%",
+      color: "#10213b"
+    },
+
+    panel: {
+      maxWidth: "450px",
+      margin: "70px auto",
+      padding: "30px",
+      background: "white",
+      borderRadius: "12px",
+      boxShadow: "0 4px 18px rgba(0,0,0,0.07)"
+    },
+
+    input: {
+      width: "100%",
+      padding: "13px",
+      marginTop: "8px",
+      marginBottom: "18px",
+      border: "1px solid #cbd5e1",
+      borderRadius: "7px",
+      background: "white",
+      color: "#10213b"
+    },
+
+    button: {
+      background: "#078bc7",
+      color: "white",
+      border: "none",
+      padding: "12px 20px",
+      borderRadius: "7px",
+      cursor: "pointer"
+    },
+
+    stats: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+      gap: "15px",
+      margin: "25px 0"
+    },
+
+    statCard: {
+      background: "white",
+      padding: "20px",
+      borderRadius: "10px",
+      border: "1px solid #dce5f0"
+    },
+
+    chartGrid: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+      gap: "20px",
+      marginTop: "20px"
+    },
+
+    chartCard: {
+      background: "white",
+      padding: "22px",
+      borderRadius: "12px",
+      border: "1px solid #dce5f0",
+      minWidth: 0
+    },
+
+    tableWrapper: {
+      overflowX: "auto",
+      background: "white",
+      padding: "15px",
+      borderRadius: "10px",
+      marginTop: "20px"
+    },
+
+    table: {
+      width: "100%",
+      minWidth: "850px",
+      borderCollapse: "collapse"
+    },
+
+    cell: {
+      padding: "13px",
+      borderBottom: "1px solid #e2e8f0",
+      textAlign: "left",
+      color: "#10213b"
+    }
+  };
+
+  // Reusable bar chart
+  function renderBarChart(data, maximum, color) {
+    return (
+      <div style={{ marginTop: "22px" }}>
+        {data.length === 0 ? (
+          <p style={{ color: "#64748b" }}>
+            No enquiry data available yet.
+          </p>
+        ) : (
+          data.map(item => (
+            <div
+              key={item.label}
+              style={{ marginBottom: "18px" }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: "10px",
+                  fontSize: "13px",
+                  marginBottom: "7px"
+                }}
+              >
+                <strong style={{ overflowWrap: "anywhere" }}>
+                  {item.label}
+                </strong>
+
+                <strong>{item.value}</strong>
+              </div>
+
+              <div
+                style={{
+                  height: "12px",
+                  background: "#eaf0f7",
+                  borderRadius: "20px",
+                  overflow: "hidden"
+                }}
+              >
+                <div
+                  style={{
+                    height: "100%",
+                    width: `${(item.value / maximum) * 100}%`,
+                    background: color,
+                    borderRadius: "20px",
+                    minWidth: item.value > 0 ? "5px" : "0"
+                  }}
+                />
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    );
+  }
+
+  // Admin login screen
+  if (!loggedIn) {
+    return (
+      <div style={styles.page}>
+        <div style={styles.panel}>
+          <p
+            style={{
+              color: "#078bc7",
+              letterSpacing: "2px"
+            }}
+          >
+            SIECHEM MANAGEMENT
+          </p>
+
+          <h1 style={{ fontSize: "28px", margin: "15px 0" }}>
+            Admin Login
+          </h1>
+
+          <p>Sign in to manage customer enquiries.</p>
+
+          <form onSubmit={handleLogin}>
+            <label>Email Address</label>
+
+            <input
+              style={styles.input}
+              type="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="Enter admin email"
+              required
+            />
+
+            <label>Password</label>
+
+            <input
+              style={styles.input}
+              type="password"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder="Enter password"
+              required
+            />
+
+            {dashboardError && (
+              <p
+                style={{
+                  color: "#dc2626",
+                  fontSize: "13px",
+                  marginBottom: "12px"
+                }}
+              >
+                {dashboardError}
+              </p>
+            )}
+
+            <button style={styles.button} type="submit">
+              Login →
+            </button>
+          </form>
+
+          <p
+            style={{
+              fontSize: "12px",
+              marginTop: "15px",
+              color: "#64748b"
+            }}
+          >
+            Authorized administrators only.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Main admin dashboard
+  return (
+    <div style={styles.page}>
+      {dashboardError && (
+        <p
+          style={{
+            color: "#dc2626",
+            background: "#fef2f2",
+            padding: "12px",
+            borderRadius: "7px",
+            marginBottom: "15px"
+          }}
+        >
+          {dashboardError}
+        </p>
+      )}
+
+      {loadingData && (
+        <p style={{ color: "#64748b", marginBottom: "15px" }}>
+          Loading enquiries...
+        </p>
+      )}
+
+      {/* DASHBOARD HEADER */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "15px"
+        }}
+      >
+        <div>
+          <p style={{ color: "#078bc7", letterSpacing: "2px" }}>
+            SIECHEM MANAGEMENT
+          </p>
+
+          <h1 style={{ fontSize: "32px", margin: "12px 0" }}>
+            Admin Dashboard
+          </h1>
+
+          <p>
+            Monitor enquiries, product demand and sales activity.
+          </p>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            gap: "10px",
+            flexWrap: "wrap"
+          }}
+        >
+          <button
+            style={styles.button}
+            onClick={downloadCSV}
+            disabled={enquiries.length === 0}
+          >
+            ↓ Download Enquiry Report
+          </button>
+
+          <button
+            style={styles.button}
+            onClick={logout}
+          >
+            Logout
+          </button>
+        </div>
+      </div>
+
+      {/* SUMMARY CARDS */}
+      <div style={styles.stats}>
+        {stats.map(stat => (
+          <div key={stat.label} style={styles.statCard}>
+            <p style={{ color: "#64748b", fontSize: "13px" }}>
+              {stat.label}
+            </p>
+
+            <h2 style={{ fontSize: "30px", marginTop: "10px" }}>
+              {stat.value}
+            </h2>
+          </div>
+        ))}
+      </div>
+
+      {/* SALES INTELLIGENCE */}
+      <h2 style={{ marginTop: "35px", fontSize: "25px" }}>
+        Sales Intelligence & Analytics
+      </h2>
+
+      <p style={{ marginTop: "7px", color: "#64748b" }}>
+        Visual analysis of customer enquiries and product interest.
+      </p>
+
+      <div style={styles.chartGrid}>
+        <div style={styles.chartCard}>
+          <h3>Enquiry Status Analysis</h3>
+
+          <p
+            style={{
+              color: "#64748b",
+              fontSize: "13px",
+              marginTop: "6px"
+            }}
+          >
+            Enquiries by current status
+          </p>
+
+          {renderBarChart(statusData, maxStatus, "#078bc7")}
+        </div>
+
+        <div style={styles.chartCard}>
+          <h3>Top Product Demand</h3>
+
+          <p
+            style={{
+              color: "#64748b",
+              fontSize: "13px",
+              marginTop: "6px"
+            }}
+          >
+            Most requested cable products
+          </p>
+
+          {renderBarChart(productData, maxProduct, "#16a085")}
+        </div>
+
+        <div
+          style={{
+            ...styles.chartCard,
+            gridColumn: "1 / -1"
+          }}
+        >
+          <h3>Monthly Enquiry Trend</h3>
+
+          <p
+            style={{
+              color: "#64748b",
+              fontSize: "13px",
+              marginTop: "6px"
+            }}
+          >
+            Enquiries received over the last six months
+          </p>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+              gap: "12px",
+              alignItems: "end",
+              height: "210px",
+              marginTop: "20px"
+            }}
+          >
+            {monthData.map(item => (
+              <div
+                key={`${item.year}-${item.month}`}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  height: "100%",
+                  gap: "8px",
+                  minWidth: 0
+                }}
+              >
+                <strong style={{ fontSize: "13px" }}>
+                  {item.value}
+                </strong>
+
+                <div
+                  style={{
+                    width: "65%",
+                    maxWidth: "55px",
+                    height: `${Math.max(
+                      item.value > 0 ? 8 : 3,
+                      (item.value / maxMonth) * 125
+                    )}px`,
+                    background: "#078bc7",
+                    borderRadius: "6px 6px 0 0"
+                  }}
+                />
+
+                <span style={{ fontSize: "12px", color: "#64748b" }}>
+                  {item.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* PERFORMANCE INSIGHTS */}
+      <h2 style={{ marginTop: "35px" }}>
+        Sales Performance Insights
+      </h2>
+
+      <div style={styles.stats}>
+        <div style={styles.statCard}>
+          <p style={{ color: "#64748b", fontSize: "13px" }}>
+            Pending Enquiries
+          </p>
+
+          <h2 style={{ fontSize: "28px", marginTop: "10px" }}>
+            {pendingCount}
+          </h2>
+
+          <p style={{ fontSize: "12px", marginTop: "8px" }}>
+            New + Contacted
+          </p>
+        </div>
+
+        <div style={styles.statCard}>
+          <p style={{ color: "#64748b", fontSize: "13px" }}>
+            Quoted / Closed Rate
+          </p>
+
+          <h2 style={{ fontSize: "28px", marginTop: "10px" }}>
+            {conversionRate}%
+          </h2>
+
+          <p style={{ fontSize: "12px", marginTop: "8px" }}>
+            Quoted + Closed enquiries
+          </p>
+        </div>
+
+        <div style={styles.statCard}>
+          <p style={{ color: "#64748b", fontSize: "13px" }}>
+            Most Requested Product
+          </p>
+
+          <h3
+            style={{
+              fontSize: "18px",
+              marginTop: "10px",
+              overflowWrap: "anywhere"
+            }}
+          >
+            {mostRequested}
+          </h3>
+        </div>
+      </div>
+
+      {/* CUSTOMER ENQUIRIES */}
+      <h2 style={{ marginTop: "35px" }}>
+        Customer Enquiries
+      </h2>
+
+      <div style={{ marginTop: "18px", marginBottom: "18px" }}>
+        <input
+          type="text"
+          placeholder="Search by customer, company, email or product..."
+          value={searchTerm}
+          onChange={e => setSearchTerm(e.target.value)}
+          style={{
+            width: "100%",
+            maxWidth: "450px",
+            padding: "13px",
+            border: "1px solid #cbd5e1",
+            borderRadius: "8px",
+            background: "white",
+            color: "#10213b"
+          }}
+        />
+      </div>
+
+      {/* DATE FILTERS */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "15px",
+          alignItems: "center",
+          marginTop: "18px",
+          padding: "18px",
+          background: "white",
+          borderRadius: "10px",
+          border: "1px solid #dce5f0"
+        }}
+      >
+        <div>
+          <label>From Date</label>
+          <br />
+
+          <input
+            type="date"
+            value={startDate}
+            onChange={e => setStartDate(e.target.value)}
+            style={{ padding: "10px", marginTop: "6px" }}
+          />
+        </div>
+
+        <div>
+          <label>To Date</label>
+          <br />
+
+          <input
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={e => setEndDate(e.target.value)}
+            style={{ padding: "10px", marginTop: "6px" }}
+          />
+        </div>
+
+        <button
+          style={styles.button}
+          onClick={() => {
+            setStartDate("");
+            setEndDate("");
+            setSearchTerm("");
+            setFilter("All");
+          }}
+        >
+          Clear All Filters
+        </button>
+      </div>
+
+      {/* STATUS FILTER */}
+      <div style={{ marginTop: "18px" }}>
+        <label>
+          <strong>Filter by status: </strong>
+        </label>
+
+        <select
+          value={filter}
+          onChange={e => setFilter(e.target.value)}
+          style={{
+            padding: "10px",
+            borderRadius: "7px",
+            border: "1px solid #cbd5e1",
+            marginLeft: "10px",
+            background: "white",
+            color: "#10213b"
+          }}
+        >
+          <option>All</option>
+
+          {statuses.map(status => (
+            <option key={status}>{status}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* ENQUIRY TABLE */}
+      <div style={styles.tableWrapper}>
+        {loadingData ? (
+          <p style={{ padding: "30px", textAlign: "center" }}>
+            Loading enquiries...
+          </p>
+        ) : filteredEnquiries.length === 0 ? (
+          <div
+            style={{
+              padding: "30px",
+              textAlign: "center",
+              color: "#64748b"
+            }}
+          >
+            <h3>No Enquiries Found</h3>
+
+            <p>
+              No enquiries match your current search or filters.
+              Try changing your search or clicking Clear All Filters.
+            </p>
+          </div>
+        ) : (
+          <table style={styles.table}>
+            <thead>
+              <tr>
+                {[
+                  "Customer",
+                  "Contact",
+                  "Product",
+                  "Application",
+                  "Quantity",
+                  "Date",
+                  "Status",
+                  "Details"
+                ].map(label => (
+                  <th key={label} style={styles.cell}>
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+
+            <tbody>
+              {filteredEnquiries.map(item => (
+                <tr key={item.id}>
+                  <td style={styles.cell}>
+                    <strong>{item.name}</strong>
+                    <br />
+                    {item.company || "Individual"}
+                  </td>
+
+                  <td style={styles.cell}>
+                    {item.email}
+                    <br />
+                    {item.phone}
+                  </td>
+
+                  <td style={styles.cell}>{item.product}</td>
+                  <td style={styles.cell}>{item.application}</td>
+                  <td style={styles.cell}>{item.quantity}</td>
+                  <td style={styles.cell}>{item.date}</td>
+
+                  <td style={styles.cell}>
+                    <select
+                      value={item.status || "New"}
+                      onChange={e =>
+                        updateStatus(item.id, e.target.value)
+                      }
+                      style={{
+                        padding: "8px",
+                        borderRadius: "6px",
+                        border: "1px solid #cbd5e1",
+                        background: "white",
+                        color: "#10213b"
+                      }}
+                    >
+                      {statuses.map(status => (
+                        <option key={status}>{status}</option>
+                      ))}
+                    </select>
+                  </td>
+
+                  <td style={styles.cell}>
+                    <button
+                      style={styles.button}
+                      onClick={() => setSelectedEnquiry(item)}
+                    >
+                      View Details
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* ENQUIRY DETAILS POPUP */}
+      {selectedEnquiry && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.6)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "20px",
+            zIndex: 1000
+          }}
+        >
+          <div
+            style={{
+              background: "white",
+              color: "#10213b",
+              width: "100%",
+              maxWidth: "550px",
+              maxHeight: "85vh",
+              overflowY: "auto",
+              padding: "25px",
+              borderRadius: "12px"
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center"
+              }}
+            >
+              <h2>Enquiry Details</h2>
+
+              <button
+                style={styles.button}
+                onClick={() => setSelectedEnquiry(null)}
+              >
+                Close
+              </button>
+            </div>
+
+            {[
+              ["Customer Name", selectedEnquiry.name],
+              ["Company", selectedEnquiry.company],
+              ["Email", selectedEnquiry.email],
+              ["Phone", selectedEnquiry.phone],
+              ["Product", selectedEnquiry.product],
+              ["Application", selectedEnquiry.application],
+              ["Voltage", selectedEnquiry.voltage],
+              ["Cross Section", selectedEnquiry.crossSection],
+              ["Quantity", selectedEnquiry.quantity],
+              ["Date", selectedEnquiry.date],
+              ["Status", selectedEnquiry.status || "New"],
+              ["Message", selectedEnquiry.message]
+            ].map(([label, value]) => (
+              <div
+                key={label}
+                style={{
+                  padding: "10px 0",
+                  borderBottom: "1px solid #e2e8f0"
+                }}
+              >
+                <strong>{label}</strong>
+
+                <p
+                  style={{
+                    marginTop: "4px",
+                    overflowWrap: "anywhere"
+                  }}
+                >
+                  {value || "Not provided"}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <p
+        style={{
+          fontSize: "12px",
+          color: "#64748b",
+          marginTop: "20px"
+        }}
+      >
+        Enquiry data is stored in the shared database.
+        Access is restricted to authorized administrator accounts.
+      </p>
+    </div>
+  );
+}
+
+export default Admin;
