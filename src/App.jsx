@@ -43,10 +43,6 @@ function App() {
         <>
           <main className="hero" id="home">
             <section className="hero-content">
-              <span className="tag">
-                ● INTERNSHIP PROTOTYPE · SIECHEM TECHNOLOGIES
-              </span>
-
               <h1>
                 Siechem Smart
                 <br />

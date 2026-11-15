@@ -25,7 +25,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   background: #f5f8fc;
-  color: #10213b;
+  color: inherit;
   font-family: Arial, Helvetica, sans-serif;
 }
 
@@ -37,17 +37,17 @@ body {
 }
 
 h1, h2, h3, h4, h5, h6 {
-  color: #10213b;
+  color: inherit;
 }
 
 p {
-  color: #334155;
+  color: inherit;
   line-height: 1.6;
 }
 
 input, select, textarea {
   font-family: Arial, Helvetica, sans-serif;
-  color: #10213b;
+  color: inherit;
   background: #ffffff;
 }
 
