@@ -5,6 +5,8 @@ import { products } from "./products";
 function SmartFinder() {
   const [description, setDescription] = useState("");
   const [application, setApplication] = useState("Any application");
+  const [ratingBasis, setRatingBasis] = useState("");
+  const [installation, setInstallation] = useState("");
   const [results, setResults] = useState([]);
   const [searched, setSearched] = useState(false);
   const [message, setMessage] = useState("");
@@ -137,6 +139,17 @@ function SmartFinder() {
       requestedCurrent !== null ||
       requestedTemperature !== null;
 
+    if (requestedCurrent !== null && (!ratingBasis || !installation)) {
+      setResults([]);
+      setMessage("Choose a current rating basis and installation method to check the requested current.");
+      setSearched(true);
+      return;
+    }
+
+    const currentRatingKey = requestedCurrent !== null
+      ? `${ratingBasis}${installation}A`
+      : null;
+
     const matches = products.map(product => {
       let score = 0;
       const reasons = [];
@@ -196,13 +209,10 @@ function SmartFinder() {
         reasons.push("Cross-section meets your requirement");
       }
 
-      // 4. Current validation
-      const productCurrent = getRating(
-        product,
-        "currentValue",
-        "current",
-        parseCurrent
-      );
+      // 4. Current validation using the selected rating basis and installation
+      const productCurrent = currentRatingKey
+        ? product.currentRatings?.[currentRatingKey] ?? null
+        : null;
 
       if (requestedCurrent !== null) {
         if (
@@ -261,10 +271,21 @@ function SmartFinder() {
     });
 
     // Remove unsuitable products and rank the remaining products
-    const filtered = matches
-      .filter(product => product.score > 0)
-      .sort((a, b) => b.score - a.score);
+   const filtered = matches
+  .filter(product => product.score > 0)
+  .sort((a, b) => {
+    if (b.score !== a.score) {
+      return b.score - a.score;
+    }
 
+    const sizeA = getRating(a, "crossSectionValue", "crossSection", parseSize);
+    const sizeB = getRating(b, "crossSectionValue", "crossSection", parseSize);
+
+    if (sizeA === null) return 1;
+    if (sizeB === null) return -1;
+
+    return sizeA - sizeB;
+  });
     // Show only the top 3 recommendations
     const topRecommendations = filtered.slice(0, 3);
 
@@ -447,6 +468,29 @@ function SmartFinder() {
               onChange={e => setDescription(e.target.value)}
             />
 
+            <label style={styles.label}>Current rating basis</label>
+            <select
+              style={styles.field}
+              value={ratingBasis}
+              onChange={e => setRatingBasis(e.target.value)}
+            >
+              <option value="">Choose rating basis</option>
+              <option value="ebxl">EBXL 125°C</option>
+              <option value="chemicalXlpe">Chemically cured XLPE 90°C</option>
+            </select>
+
+            <label style={styles.label}>Installation method</label>
+            <select
+              style={styles.field}
+              value={installation}
+              onChange={e => setInstallation(e.target.value)}
+            >
+              <option value="">Choose installation method</option>
+              <option value="Ground">Ground</option>
+              <option value="Duct">Duct</option>
+              <option value="Air">Air</option>
+            </select>
+
             <label style={styles.label}>Application</label>
 
             <select
@@ -515,10 +559,14 @@ function SmartFinder() {
 
                 <p><b>Product code:</b> {product.code}</p>
                 <p><b>Category:</b> {product.category}</p>
-                <p><b>Voltage:</b> {product.voltage}</p>
+                <p><b>Voltage:</b> {product.voltage || "Not listed"}</p>
                 <p><b>Cross-section:</b> {product.crossSection}</p>
-                <p><b>Current:</b> {product.current}</p>
-                <p><b>Temperature:</b> {product.temperature}</p>
+                <p><b>Current ratings (A):</b></p>
+                <ul>
+                  <li>EBXL 125°C — Ground: {product.currentRatings?.ebxlGroundA ?? "Not listed"}; Duct: {product.currentRatings?.ebxlDuctA ?? "Not listed"}; Air: {product.currentRatings?.ebxlAirA ?? "Not listed"}</li>
+                  <li>Chemically cured XLPE 90°C — Ground: {product.currentRatings?.chemicalXlpeGroundA ?? "Not listed"}; Duct: {product.currentRatings?.chemicalXlpeDuctA ?? "Not listed"}; Air: {product.currentRatings?.chemicalXlpeAirA ?? "Not listed"}</li>
+                </ul>
+                <p><b>Temperature:</b> {product.temperature || "Not listed"}</p>
                 <p>{product.description}</p>
 
                 <p><b>Match score:</b> {product.score}</p>
@@ -532,7 +580,7 @@ function SmartFinder() {
                 </ul>
 
                 <small style={{ color: "#b45309", fontWeight: "600" }}>
-                  DEMO DATA – Engineering verification required
+                  Catalogue data – Engineering verification required
                 </small>
 
               </div>

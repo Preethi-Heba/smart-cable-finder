@@ -16,27 +16,45 @@ function Admin() {
 
   const statuses = ["New", "Contacted", "Quoted", "Closed"];
 
-  // Check existing Supabase login session
+  // Verify that the signed-in user is a registered Siechem administrator
   useEffect(() => {
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!mounted) return;
-
-      if (error) {
-        console.error("Session error:", error);
+    async function verifyAdmin(session) {
+      if (!session) {
+        if (mounted) setLoggedIn(false);
         return;
       }
 
-      setLoggedIn(!!data.session);
+      const { data, error } = await supabase.rpc("is_siechem_admin");
+
+      if (!mounted) return;
+
+      if (error || data !== true) {
+        console.error("Admin verification failed:", error);
+        setLoggedIn(false);
+        setDashboardError("Access denied. This account is not an authorized administrator.");
+        await supabase.auth.signOut();
+        return;
+      }
+
+      setDashboardError("");
+      setLoggedIn(true);
+    }
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) {
+        console.error("Session error:", error);
+        if (mounted) setLoggedIn(false);
+        return;
+      }
+      verifyAdmin(data.session);
     });
 
     const {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) {
-        setLoggedIn(!!session);
-      }
+      verifyAdmin(session);
     });
 
     return () => {

@@ -6,6 +6,7 @@ import Catalogue from "./Catalogue";
 import Compare from "./Compare";
 import Enquiry from "./Enquiry";
 import Admin from "./Admin";
+import Assistant from "./Assistant";
 
 function App() {
   const [currentPage, setCurrentPage] = useState("home");
@@ -32,6 +33,7 @@ function App() {
           <a href="#catalogue" onClick={() => navigate("catalogue")}>Catalogue</a>
           <a href="#compare" onClick={() => navigate("compare")}>Compare</a>
           <a href="#enquiry" onClick={() => navigate("enquiry")}>Enquiry</a>
+          <a href="#assistant" onClick={() => navigate("assistant")}>AI Assistant ✦</a>
         </div>
 
         <button className="admin-btn" onClick={() => navigate("admin")}>
@@ -133,6 +135,8 @@ function App() {
       {currentPage === "enquiry" && <Enquiry />}
 
       {currentPage === "admin" && <Admin />}
+
+      {currentPage === "assistant" && <Assistant />}
     </div>
   );
 }

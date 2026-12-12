@@ -264,14 +264,24 @@ function Enquiry() {
 
             <div style={styles.fieldGroup}>
               <label style={styles.label}>Application *</label>
-              <input
+              <select
                 style={styles.input}
                 name="application"
                 value={form.application}
                 onChange={handleChange}
-                placeholder="e.g. Solar power system"
                 required
-              />
+              >
+                <option value="">Select application</option>
+                <option value="Industrial installations">Industrial installations</option>
+                <option value="Power generation and distribution">Power generation and distribution</option>
+                <option value="Solar power systems">Solar power systems</option>
+                <option value="EV charging infrastructure">EV charging infrastructure</option>
+                <option value="Buildings and infrastructure">Buildings and infrastructure</option>
+                <option value="Railway applications">Railway applications</option>
+                <option value="Marine applications">Marine applications</option>
+                <option value="Instrumentation and control">Instrumentation and control</option>
+                <option value="Other / Not sure">Other / Not sure</option>
+              </select>
             </div>
 
             <div style={styles.fieldGroup}>
