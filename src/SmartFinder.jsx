@@ -1,10 +1,17 @@
-
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { products } from "./products";
 
 function SmartFinder() {
-  const [description, setDescription] = useState("");
-  const [application, setApplication] = useState("Any application");
+  const [material, setMaterial] = useState("");
+  const [size, setSize] = useState("");
+  const [insulation, setInsulation] = useState("");
+  const [armour, setArmour] = useState("");
+  const [conductorType, setConductorType] = useState("");
+  const [cores, setCores] = useState("");
+  const [voltage, setVoltage] = useState("");
+  const [current, setCurrent] = useState("");
+  const [distance, setDistance] = useState("");
+  const [power, setPower] = useState("");
   const [ratingBasis, setRatingBasis] = useState("");
   const [installation, setInstallation] = useState("");
   const [results, setResults] = useState([]);
@@ -14,590 +21,705 @@ function SmartFinder() {
   const normalize = value =>
     String(value ?? "").trim().toLowerCase();
 
-  // Extract voltage in volts
-  function parseVoltage(value) {
-    const match = String(value ?? "").match(
+  const uniqueValues = field => [
+    ...new Set(
+      products
+        .map(product => product[field])
+        .filter(value =>
+          value !== null && value !== undefined && value !== ""
+        )
+        .map(String)
+    )
+  ].sort((a, b) => a.localeCompare(b));
+
+  const materials = uniqueValues("conductorMaterial");
+  const insulations = uniqueValues("insulation");
+
+  function getSection(product) {
+    const numeric = Number(product.crossSectionValue);
+
+    if (
+      product.crossSectionValue !== null &&
+      product.crossSectionValue !== undefined &&
+      product.crossSectionValue !== "" &&
+      Number.isFinite(numeric)
+    ) {
+      return numeric;
+    }
+
+    const match = String(product.crossSection ?? "").match(
+      /(\d+(?:\.\d+)?)\s*(?:sqmm|sq\.?\s*mm|mm²)/i
+    );
+
+    return match ? Number(match[1]) : null;
+  }
+
+  function getVoltage(product) {
+    const numeric = Number(product.voltageValue);
+
+    if (
+      product.voltageValue !== null &&
+      product.voltageValue !== undefined &&
+      product.voltageValue !== "" &&
+      Number.isFinite(numeric)
+    ) {
+      return numeric;
+    }
+
+    const match = String(product.voltage ?? "").match(
       /(\d+(?:\.\d+)?)\s*(kv|v)\b/i
     );
 
     if (!match) return null;
 
-    const number = parseFloat(match[1]);
-
-    return normalize(match[2]) === "kv"
-      ? number * 1000
-      : number;
+    const value = Number(match[1]);
+    return normalize(match[2]) === "kv" ? value * 1000 : value;
   }
 
-  // Extract cross-section in mm²
-  function parseSize(value) {
-    const match = String(value ?? "").match(
-      /(\d+(?:\.\d+)?)\s*(?:sqmm|sq\.?\s*mm|mm²)/i
-    );
+  function getConductorType(product) {
+    const value = normalize(product.conductorType);
 
-    return match ? parseFloat(match[1]) : null;
-  }
+    if (value === "solid") return "solid";
+    if (value === "stranded") return "stranded";
 
-  // Extract current in amperes
-  function parseCurrent(value) {
-    const match = String(value ?? "").match(
-      /(\d+(?:\.\d+)?)\s*a\b/i
-    );
+    // Some source records describe different constructions
+    // for different cross-sections.
+    if (value.includes("solid for") && value.includes("stranded for")) {
+      const section = getSection(product);
+      if (section === null) return "";
 
-    return match ? parseFloat(match[1]) : null;
-  }
+      const solidRange = value.match(
+        /solid for\s+([\d.]+)\s*[–-]\s*([\d.]+)/
+      );
+      const strandedRange = value.match(
+        /stranded for\s+([\d.]+)\s*[–-]\s*([\d.]+)/
+      );
 
-  // Extract temperature in Celsius
-  function parseTemperature(value) {
-    const match = String(value ?? "").match(
-      /(-?\d+(?:\.\d+)?)\s*°?\s*c\b/i
-    );
+      if (
+        solidRange &&
+        section >= Number(solidRange[1]) &&
+        section <= Number(solidRange[2])
+      ) return "solid";
 
-    return match ? parseFloat(match[1]) : null;
-  }
-
-  // Read a product's technical rating
-  function getRating(product, numericField, textField, parser) {
-    const numericValue = Number(product[numericField]);
-
-    if (
-      product[numericField] !== null &&
-      product[numericField] !== undefined &&
-      product[numericField] !== "" &&
-      Number.isFinite(numericValue)
-    ) {
-      return numericValue;
+      if (
+        strandedRange &&
+        section >= Number(strandedRange[1]) &&
+        section <= Number(strandedRange[2])
+      ) return "stranded";
     }
 
-    return parser(product[textField]);
+    return "";
   }
 
-  // Application aliases
-  const applicationKeywords = {
-    "Solar PV": ["solar", "pv"],
-    "EV Charging": ["ev", "electric vehicle", "charging"],
-    "Industrial Automation": ["industrial", "factory", "automation"],
-    "Building Wiring": ["building", "house", "wiring"],
-    "Marine & Offshore": ["marine", "offshore"],
-    "Railway & Metro": ["railway", "metro", "train"],
-    "Instrumentation & Control": [
-      "instrumentation",
-      "sensor",
-      "control"
-    ],
-    "Power Distribution": ["power distribution", "power cable"]
-  };
+  function matchesCore(product, requested) {
+    if (!requested) return true;
 
-  function getApplicationMatch(product, selectedApplication) {
-    if (selectedApplication === "Any application") {
-      return true;
-    }
+    const count = Number(product.cores);
+    if (!Number.isFinite(count)) return false;
 
-    const keywords = applicationKeywords[selectedApplication] || [];
+    if (requested === "single") return count === 1;
+    if (requested === "two") return count === 2;
+    if (requested === "three") return count === 3;
+    if (requested === "multi") return count > 3;
 
-    const productDetails = [
-      product.name,
-      product.category,
-      ...(Array.isArray(product.application)
-        ? product.application
-        : [product.application])
-    ].map(normalize);
-
-    return keywords.some(keyword =>
-      productDetails.some(detail => detail.includes(keyword))
-    );
+    return true;
   }
 
   function findCables() {
-    const query = normalize(description);
+    const requestedSize = size === "" ? null : Number(size);
+    const requestedVoltage = voltage === "" ? null : Number(voltage);
+    const requestedCurrent = current === "" ? null : Number(current);
 
-    if (!query && application === "Any application") {
+    const hasMatchingRequirement =
+      !!material || requestedSize !== null || !!insulation ||
+      !!armour || !!conductorType || !!cores ||
+      requestedVoltage !== null || requestedCurrent !== null;
+
+    if (!hasMatchingRequirement) {
       setResults([]);
-      setMessage("Please enter your cable requirements or select an application.");
+      setMessage(
+        "Select at least one catalogue specification. Distance and power alone cannot identify a cable."
+      );
       setSearched(true);
       return;
     }
 
-    const requestedVoltage = parseVoltage(query);
-    const requestedSize = parseSize(query);
-    const requestedCurrent = parseCurrent(query);
-    const requestedTemperature = parseTemperature(query);
-
-    // Detect an application mentioned in the description
-    let detectedApplication = application;
-
-    if (detectedApplication === "Any application") {
-      detectedApplication = Object.entries(applicationKeywords)
-        .find(([name, keywords]) =>
-          keywords.some(keyword => query.includes(keyword))
-        )?.[0] || "Any application";
-    }
-
-    const hasTechnicalRequirement =
-      requestedVoltage !== null ||
-      requestedSize !== null ||
-      requestedCurrent !== null ||
-      requestedTemperature !== null;
-
-    if (requestedCurrent !== null && (!ratingBasis || !installation)) {
+    if (
+      requestedCurrent !== null &&
+      (!ratingBasis || !installation)
+    ) {
       setResults([]);
-      setMessage("Choose a current rating basis and installation method to check the requested current.");
+      setMessage(
+        "Choose an ampacity rating basis and installation condition to check the required current."
+      );
       setSearched(true);
       return;
     }
 
-    const currentRatingKey = requestedCurrent !== null
+    const currentKey = requestedCurrent !== null
       ? `${ratingBasis}${installation}A`
-      : null;
+      : "";
 
-    const matches = products.map(product => {
-      let score = 0;
-      const reasons = [];
+    const confirmed = [];
+    const potential = [];
 
-      // 1. Application matching
-      const applicationMatch = getApplicationMatch(
-        product,
-        detectedApplication
-      );
+    for (const product of products) {
+      const missing = [];
+      let excluded = false;
 
-      if (!applicationMatch) {
-        return { ...product, score: 0, reasons: [] };
-      }
+      function check(label, value, requirement, matches) {
+        if (!requirement) return;
 
-      if (detectedApplication !== "Any application") {
-        score += 5;
-        reasons.push("Application matches your requirement");
-      }
-
-      // 2. Voltage validation
-      const productVoltage = getRating(
-        product,
-        "voltageValue",
-        "voltage",
-        parseVoltage
-      );
-
-      if (requestedVoltage !== null) {
         if (
-          productVoltage === null ||
-          productVoltage < requestedVoltage
+          value === null ||
+          value === undefined ||
+          value === "" ||
+          (typeof value === "number" && !Number.isFinite(value))
         ) {
-          return { ...product, score: 0, reasons: [] };
+          missing.push(label);
+        } else if (!matches(value)) {
+          excluded = true;
         }
-
-        score += 3;
-        reasons.push("Voltage rating meets your requirement");
       }
 
-      // 3. Cross-section validation
-      const productSize = getRating(
-        product,
-        "crossSectionValue",
-        "crossSection",
-        parseSize
+      check(
+        "Conductor material",
+        product.conductorMaterial,
+        material,
+        value => normalize(value) === normalize(material)
       );
 
-      if (requestedSize !== null) {
-        if (
-          productSize === null ||
-          productSize < requestedSize
-        ) {
-          return { ...product, score: 0, reasons: [] };
-        }
+      check(
+        "Conductor cross-section",
+        getSection(product),
+        requestedSize !== null,
+        value => value >= requestedSize
+      );
 
-        score += 3;
-        reasons.push("Cross-section meets your requirement");
+      check(
+        "Insulation type",
+        product.insulation,
+        insulation,
+        value => normalize(value) === normalize(insulation)
+      );
+
+      if (armour) {
+        const recordedArmour = normalize(product.armour);
+
+        if (!recordedArmour) {
+          missing.push("Armour construction");
+        } else if (armour === "yes") {
+          // Only GI wire descriptions count as steel/GI wire armour.
+          // GI strip armour is a different construction.
+          const isGiWire =
+            recordedArmour.includes("wire") &&
+            (
+              recordedArmour.includes("gi") ||
+              recordedArmour.includes("galvanised") ||
+              recordedArmour.includes("galvanized")
+            );
+
+          if (!isGiWire) excluded = true;
+        } else if (armour === "no") {
+          if (!recordedArmour.includes("unarmoured")) {
+            excluded = true;
+          }
+        }
       }
 
-      // 4. Current validation using the selected rating basis and installation
-      const productCurrent = currentRatingKey
-        ? product.currentRatings?.[currentRatingKey] ?? null
-        : null;
+      check(
+        "Conductor construction",
+        getConductorType(product),
+        conductorType,
+        value => value === conductorType
+      );
+
+      if (cores) {
+        const recordedCores = Number(product.cores);
+
+        if (
+          product.cores === null ||
+          product.cores === undefined ||
+          product.cores === "" ||
+          !Number.isFinite(recordedCores)
+        ) {
+          missing.push("Number of cores");
+        } else {
+          const coreMatch =
+            (cores === "single" && recordedCores === 1) ||
+            (cores === "two" && recordedCores === 2) ||
+            (cores === "three" && recordedCores === 3) ||
+            (cores === "multi" && recordedCores > 3);
+
+          if (!coreMatch) excluded = true;
+        }
+      }
+
+      check(
+        "Voltage rating",
+        getVoltage(product),
+        requestedVoltage !== null,
+        value => value >= requestedVoltage
+      );
 
       if (requestedCurrent !== null) {
-        if (
-          productCurrent === null ||
-          productCurrent < requestedCurrent
-        ) {
-          return { ...product, score: 0, reasons: [] };
-        }
+        const rawCurrent = product.currentRatings?.[currentKey];
+        const recordedCurrent =
+          rawCurrent === null || rawCurrent === undefined || rawCurrent === ""
+            ? null
+            : Number(rawCurrent);
 
-        score += 3;
-        reasons.push("Current rating meets your requirement");
+        check(
+          "Current rating for selected basis and installation",
+          recordedCurrent,
+          true,
+          value => value >= requestedCurrent
+        );
       }
 
-      // 5. Temperature validation
-      const productTemperature = getRating(
-        product,
-        "temperatureValue",
-        "temperature",
-        parseTemperature
-      );
+      if (excluded) continue;
 
-      if (requestedTemperature !== null) {
-        if (
-          productTemperature === null ||
-          productTemperature < requestedTemperature
-        ) {
-          return { ...product, score: 0, reasons: [] };
-        }
+      const result = {
+        ...product,
+        matchStatus: missing.length === 0 ? "confirmed" : "potential",
+        missingSpecs: missing
+      };
 
-        score += 3;
-        reasons.push("Temperature rating meets your requirement");
-      }
-
-      // 6. Product name / keyword relevance
-      const productName = normalize(product.name);
-      const productCode = normalize(product.code);
-
-      if (
-        query &&
-        (productName.includes(query) || productCode.includes(query))
-      ) {
-        score += 2;
-        reasons.push("Product name or code matches");
-      }
-
-      // Do not recommend everything when no useful criteria exist
-      if (
-        detectedApplication === "Any application" &&
-        !hasTechnicalRequirement &&
-        score === 0
-      ) {
-        return { ...product, score: 0, reasons: [] };
-      }
-
-      return { ...product, score, reasons };
-    });
-
-    // Remove unsuitable products and rank the remaining products
-   const filtered = matches
-  .filter(product => product.score > 0)
-  .sort((a, b) => {
-    if (b.score !== a.score) {
-      return b.score - a.score;
+      if (missing.length === 0) confirmed.push(result);
+      else potential.push(result);
     }
 
-    const sizeA = getRating(a, "crossSectionValue", "crossSection", parseSize);
-    const sizeB = getRating(b, "crossSectionValue", "crossSection", parseSize);
+    const sortBySize = (a, b) => {
+      const sizeA = getSection(a);
+      const sizeB = getSection(b);
 
-    if (sizeA === null) return 1;
-    if (sizeB === null) return -1;
+      if (sizeA === null) return 1;
+      if (sizeB === null) return -1;
+      return sizeA - sizeB;
+    };
 
-    return sizeA - sizeB;
-  });
-    // Show only the top 3 recommendations
-    const topRecommendations = filtered.slice(0, 3);
+    confirmed.sort(sortBySize);
+    potential.sort(sortBySize);
 
-    setResults(topRecommendations);
+    const combined = [...confirmed, ...potential];
+    setResults(combined);
     setSearched(true);
 
-    if (topRecommendations.length === 0) {
-      setMessage(
-        "No suitable products found. Try changing your requirements or consult the engineering team."
-      );
-    } else {
-      setMessage(
-        `${topRecommendations.length} suitable recommendation(s) found.`
-      );
-    }
+    setMessage(
+      `${confirmed.length} confirmed match(es) and ${potential.length} potential match(es).`
+    );
+  }
+
+  function resetForm() {
+    setMaterial("");
+    setSize("");
+    setInsulation("");
+    setArmour("");
+    setConductorType("");
+    setCores("");
+    setVoltage("");
+    setCurrent("");
+    setDistance("");
+    setPower("");
+    setRatingBasis("");
+    setInstallation("");
+    setResults([]);
+    setSearched(false);
+    setMessage("");
   }
 
   const styles = {
     page: {
       background: "#f5f8fc",
       minHeight: "100vh",
-      width: "100%",
-      boxSizing: "border-box",
-      padding: "75px 7% 55px",
-      color: "#10203a"
-    },
-
-    content: {
-      maxWidth: "1280px",
-      margin: "0 auto"
-    },
-
-    eyebrow: {
-      color: "#078bc7",
-      fontSize: "13px",
-      fontWeight: "700",
-      letterSpacing: "3px",
-      marginBottom: "12px"
-    },
-
-    heading: {
+      padding: "65px 7% 50px",
       color: "#10203a",
-      fontSize: "clamp(27px, 3vw, 36px)",
-      fontWeight: "750",
-      lineHeight: "1.2",
-      margin: "0 0 12px"
-    },
-
-    subtitle: {
-      color: "#53647d",
-      fontSize: "16px",
-      lineHeight: "1.6",
-      marginBottom: "28px"
-    },
-
-    layout: {
-      display: "grid",
-      gridTemplateColumns: "minmax(280px, 0.85fr) minmax(0, 1.6fr)",
-      gap: "28px",
-      alignItems: "start"
-    },
-
-    panel: {
-      background: "#ffffff",
-      padding: "26px",
-      borderRadius: "14px",
-      border: "1px solid #dce5f0",
-      boxShadow: "0 3px 12px rgba(16, 32, 58, 0.05)",
-      color: "#10203a",
-      minWidth: "0",
       boxSizing: "border-box"
     },
-
-    panelHeading: {
-      color: "#10203a",
-      fontSize: "21px",
-      fontWeight: "700",
-      margin: "0 0 18px"
+    content: { maxWidth: 1250, margin: "0 auto" },
+    eyebrow: {
+      color: "#078bc7",
+      fontSize: 13,
+      fontWeight: 700,
+      letterSpacing: 3
     },
-
+    heading: {
+      fontSize: "clamp(27px, 3vw, 36px)",
+      margin: "10px 0",
+      lineHeight: 1.2
+    },
+    subtitle: {
+      color: "#53647d",
+      lineHeight: 1.7,
+      marginBottom: 28
+    },
+    panel: {
+      background: "#fff",
+      border: "1px solid #dce5f0",
+      borderRadius: 13,
+      padding: 24,
+      marginBottom: 20,
+      boxShadow: "0 3px 12px rgba(16,32,58,.04)"
+    },
+    sectionTitle: {
+      fontSize: 18,
+      margin: "0 0 17px",
+      color: "#10203a"
+    },
+    grid: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))",
+      gap: 17
+    },
+    fieldGroup: { minWidth: 0 },
     label: {
       display: "block",
-      color: "#26364d",
-      fontSize: "14px",
-      fontWeight: "600",
-      marginBottom: "7px"
-    },
-
-    field: {
-      display: "block",
-      width: "100%",
-      padding: "12px",
-      marginTop: "0",
-      marginBottom: "20px",
-      border: "1px solid #cbd5e1",
-      borderRadius: "8px",
-      fontSize: "15px",
-      color: "#10203a",
-      background: "#ffffff",
-      boxSizing: "border-box",
-      outlineColor: "#078bc7"
-    },
-
-    button: {
-      background: "#078bc7",
-      color: "#ffffff",
-      padding: "14px 20px",
-      border: "none",
-      borderRadius: "8px",
-      cursor: "pointer",
-      fontSize: "15px",
-      fontWeight: "600",
-      width: "100%"
-    },
-
-    resultPanel: {
-      minHeight: "340px"
-    },
-
-    emptyState: {
-      minHeight: "290px",
-      display: "flex",
-      flexDirection: "column",
-      justifyContent: "center",
-      alignItems: "center",
-      textAlign: "center",
-      padding: "20px",
-      color: "#53647d"
-    },
-
-    product: {
-      background: "#ffffff",
-      border: "1px solid #dce5f0",
-      padding: "20px",
-      borderRadius: "10px",
-      marginBottom: "15px",
+      fontSize: 13,
+      fontWeight: 650,
+      marginBottom: 7,
       color: "#26364d"
     },
-
+    field: {
+      width: "100%",
+      boxSizing: "border-box",
+      padding: 12,
+      border: "1px solid #cbd5e1",
+      borderRadius: 8,
+      fontSize: 14,
+      background: "#fff",
+      color: "#10203a"
+    },
+    hint: {
+      fontSize: 12,
+      color: "#64748b",
+      marginTop: 6,
+      lineHeight: 1.5
+    },
+    button: {
+      background: "#078bc7",
+      color: "#fff",
+      border: 0,
+      borderRadius: 8,
+      padding: "13px 20px",
+      fontWeight: 700,
+      cursor: "pointer",
+      fontSize: 14
+    },
+    secondary: {
+      background: "#eaf0f7",
+      color: "#26364d",
+      border: 0,
+      borderRadius: 8,
+      padding: "13px 20px",
+      fontWeight: 650,
+      cursor: "pointer",
+      fontSize: 14
+    },
+    card: {
+      background: "#fff",
+      border: "1px solid #dce5f0",
+      borderRadius: 11,
+      padding: 19,
+      marginBottom: 14
+    },
+    muted: { color: "#53647d", lineHeight: 1.6 },
     warning: {
-      marginTop: "28px",
-      padding: "16px 18px",
       background: "#fff9e9",
       border: "1px solid #f5d58a",
-      borderRadius: "9px",
+      borderRadius: 9,
+      padding: 16,
       color: "#92400e",
-      fontSize: "14px",
-      lineHeight: "1.6"
+      fontSize: 13,
+      lineHeight: 1.6
     }
   };
 
+  const field = (label, value, setter, options, hint) => (
+    <div style={styles.fieldGroup}>
+      <label style={styles.label}>{label}</label>
+      <select
+        style={styles.field}
+        value={value}
+        onChange={e => setter(e.target.value)}
+      >
+        <option value="">Any / Not specified</option>
+        {options.map(option => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {hint && <p style={styles.hint}>{hint}</p>}
+    </div>
+  );
+
+  const numberField = (label, value, setter, placeholder, hint) => (
+    <div style={styles.fieldGroup}>
+      <label style={styles.label}>{label}</label>
+      <input
+        style={styles.field}
+        type="number"
+        min="0"
+        step="any"
+        value={value}
+        onChange={e => setter(e.target.value)}
+        placeholder={placeholder}
+      />
+      {hint && <p style={styles.hint}>{hint}</p>}
+    </div>
+  );
+
   return (
-    <div style={styles.page}>
+    <main style={styles.page}>
       <div style={styles.content}>
-
-        <p style={styles.eyebrow}>SMART CABLE SEARCH</p>
-
-        <h1 style={styles.heading}>
-          Find the right cable for your requirement
-        </h1>
-
+        <p style={styles.eyebrow}>SMART CABLE FINDER</p>
+        <h1 style={styles.heading}>Find a cable for your requirements</h1>
         <p style={styles.subtitle}>
-          Describe your requirement or enter the technical details.
-          Our finder will identify matching products from the demo catalogue.
+          Select the conductor, construction and electrical requirements.
+          Results are matched against the available 115-product catalogue.
         </p>
 
-        <div style={styles.layout}>
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>1. Conductor metallurgy</h2>
+          {field(
+            "Conductor material",
+            material,
+            setMaterial,
+            materials.map(value => ({ value, label: value }))
+          )}
+          <p style={styles.hint}>
+            Options reflect conductor materials recorded in the current catalogue.
+          </p>
+        </section>
 
-          <div style={styles.panel}>
-            <h2 style={styles.panelHeading}>Describe your need</h2>
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>2. Conductor size</h2>
+          {numberField(
+            "Minimum conductor cross-section (mm²)",
+            size,
+            setSize,
+            "e.g. 16",
+            "Products with a recorded cross-section equal to or greater than this value are considered."
+          )}
+        </section>
 
-            <label style={styles.label}>
-              Your cable requirements
-            </label>
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>3. Insulation type</h2>
+          {field(
+            "Insulation",
+            insulation,
+            setInsulation,
+            insulations.map(value => ({ value, label: value }))
+          )}
+        </section>
 
-            <textarea
-              style={{ ...styles.field, minHeight: "115px", resize: "vertical" }}
-              placeholder="e.g. 1.5 kV 4 sqmm solar cable, 20A, 90°C"
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-            />
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>4. Steel wire armour</h2>
+          {field(
+            "Armour requirement",
+            armour,
+            setArmour,
+            [
+              { value: "yes", label: "Armoured" },
+              { value: "no", label: "Unarmoured" }
+            ]
+          )}
+          <p style={styles.hint}>
+            Armoured products are identified from the recorded armour description.
+          </p>
+        </section>
 
-            <label style={styles.label}>Current rating basis</label>
-            <select
-              style={styles.field}
-              value={ratingBasis}
-              onChange={e => setRatingBasis(e.target.value)}
-            >
-              <option value="">Choose rating basis</option>
-              <option value="ebxl">EBXL 125°C</option>
-              <option value="chemicalXlpe">Chemically cured XLPE 90°C</option>
-            </select>
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>5. Conductor construction</h2>
+          {field(
+            "Wire construction",
+            conductorType,
+            setConductorType,
+            [
+              { value: "solid", label: "Solid" },
+              { value: "stranded", label: "Stranded" }
+            ],
+            "Records with unspecified construction are not treated as solid or stranded."
+          )}
+        </section>
 
-            <label style={styles.label}>Installation method</label>
-            <select
-              style={styles.field}
-              value={installation}
-              onChange={e => setInstallation(e.target.value)}
-            >
-              <option value="">Choose installation method</option>
-              <option value="Ground">Ground</option>
-              <option value="Duct">Duct</option>
-              <option value="Air">Air</option>
-            </select>
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>6. Number of cores</h2>
+          {field(
+            "Cable core configuration",
+            cores,
+            setCores,
+            [
+              { value: "single", label: "Single core" },
+              { value: "two", label: "2 core" },
+              { value: "three", label: "3 core" },
+              { value: "multi", label: "Multi-core (more than 3)" }
+            ]
+          )}
+        </section>
 
-            <label style={styles.label}>Application</label>
-
-            <select
-              style={styles.field}
-              value={application}
-              onChange={e => setApplication(e.target.value)}
-            >
-              <option>Any application</option>
-              <option>Solar PV</option>
-              <option>EV Charging</option>
-              <option>Industrial Automation</option>
-              <option>Building Wiring</option>
-              <option>Marine & Offshore</option>
-              <option>Railway & Metro</option>
-              <option>Instrumentation & Control</option>
-              <option>Power Distribution</option>
-            </select>
-
-            <button style={styles.button} onClick={findCables}>
-              Find Recommendations →
-            </button>
+        <section style={styles.panel}>
+          <h2 style={styles.sectionTitle}>7. Electrical requirements</h2>
+          <div style={styles.grid}>
+            {numberField(
+              "Voltage requirement (V)",
+              voltage,
+              setVoltage,
+              "e.g. 1100"
+            )}
+            {numberField(
+              "Required current (A)",
+              current,
+              setCurrent,
+              "e.g. 25"
+            )}
+            {numberField(
+              "Cable distance (metres)",
+              distance,
+              setDistance,
+              "e.g. 100"
+            )}
+            {numberField(
+              "Power consumption (kW)",
+              power,
+              setPower,
+              "e.g. 10"
+            )}
           </div>
 
-          <div style={{ ...styles.panel, ...styles.resultPanel }}>
-            <h2 style={styles.panelHeading}>
-              Recommended cables
-            </h2>
-
-            {!searched && (
-              <div style={styles.emptyState}>
-                <div style={{ fontSize: "35px", color: "#078bc7" }}>
-                  ✧
-                </div>
-
-                <h3 style={{ color: "#10203a", marginBottom: "8px" }}>
-                  Your ranked shortlist appears here
-                </h3>
-
-                <p style={{ color: "#53647d", lineHeight: "1.6" }}>
-                  Describe your requirement and click Find Recommendations
-                  to see matching demo products.
-                </p>
+          {current !== "" && (
+            <div style={{ ...styles.grid, marginTop: 18 }}>
+              <div style={styles.fieldGroup}>
+                <label style={styles.label}>Current rating basis</label>
+                <select
+                  style={styles.field}
+                  value={ratingBasis}
+                  onChange={e => setRatingBasis(e.target.value)}
+                >
+                  <option value="">Choose rating basis</option>
+                  <option value="ebxl">EBXL 125°C</option>
+                  <option value="chemicalXlpe">Chemically cured XLPE 90°C</option>
+                </select>
               </div>
-            )}
-
-            {searched && (
-              <p style={{ color: "#53647d" }}>
-                {message}
-              </p>
-            )}
-
-            {results.map((product, index) => (
-              <div key={product.id} style={styles.product}>
-
-                <p style={{
-                  color: "#078bc7",
-                  fontWeight: "700",
-                  marginTop: "0"
-                }}>
-                  {index === 0 ? "BEST MATCH" : `ALTERNATIVE ${index}`}
-                </p>
-
-                <h3 style={{ color: "#10203a", marginTop: "0" }}>
-                  {product.name}
-                </h3>
-
-                <p><b>Product code:</b> {product.code}</p>
-                <p><b>Category:</b> {product.category}</p>
-                <p><b>Voltage:</b> {product.voltage || "Not listed"}</p>
-                <p><b>Cross-section:</b> {product.crossSection}</p>
-                <p><b>Current ratings (A):</b></p>
-                <ul>
-                  <li>EBXL 125°C — Ground: {product.currentRatings?.ebxlGroundA ?? "Not listed"}; Duct: {product.currentRatings?.ebxlDuctA ?? "Not listed"}; Air: {product.currentRatings?.ebxlAirA ?? "Not listed"}</li>
-                  <li>Chemically cured XLPE 90°C — Ground: {product.currentRatings?.chemicalXlpeGroundA ?? "Not listed"}; Duct: {product.currentRatings?.chemicalXlpeDuctA ?? "Not listed"}; Air: {product.currentRatings?.chemicalXlpeAirA ?? "Not listed"}</li>
-                </ul>
-                <p><b>Temperature:</b> {product.temperature || "Not listed"}</p>
-                <p>{product.description}</p>
-
-                <p><b>Match score:</b> {product.score}</p>
-
-                <p><b>Why recommended:</b></p>
-
-                <ul>
-                  {product.reasons.map((reason, i) => (
-                    <li key={i}>{reason}</li>
-                  ))}
-                </ul>
-
-                <small style={{ color: "#b45309", fontWeight: "600" }}>
-                  Catalogue data – Engineering verification required
-                </small>
-
+              <div style={styles.fieldGroup}>
+                <label style={styles.label}>Installation method</label>
+                <select
+                  style={styles.field}
+                  value={installation}
+                  onChange={e => setInstallation(e.target.value)}
+                >
+                  <option value="">Choose installation method</option>
+                  <option value="Ground">Ground</option>
+                  <option value="Duct">Duct</option>
+                  <option value="Air">Air</option>
+                </select>
               </div>
-            ))}
+            </div>
+          )}
 
-          </div>
+          <p style={styles.hint}>
+            Distance and power are captured for engineering context. They are
+            not used to calculate voltage drop, load current or cable suitability.
+          </p>
+        </section>
+
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 25 }}>
+          <button style={styles.button} onClick={findCables}>
+            Find matching cables
+          </button>
+          <button style={styles.secondary} onClick={resetForm}>
+            Clear requirements
+          </button>
         </div>
+
+        {searched && (
+          <section style={styles.panel}>
+            <h2 style={styles.sectionTitle}>Matching catalogue products</h2>
+            <p style={styles.muted}>{message}</p>
+
+            {results.length > 0 && (
+              <>
+                {results.some(p => p.matchStatus === "confirmed") && (
+                  <h3 style={{ color: "#15803d", marginTop: 22 }}>
+                    Confirmed matches
+                  </h3>
+                )}
+
+                {results.map((product, index) => (
+                  <React.Fragment key={product.id ?? product.code}>
+                    {product.matchStatus === "potential" &&
+                      (index === 0 || results[index - 1].matchStatus !== "potential") && (
+                        <h3 style={{ color: "#a16207", marginTop: 22 }}>
+                          Potential matches — verification needed
+                        </h3>
+                      )}
+
+                    <article style={styles.card}>
+                      <p style={{
+                        color: product.matchStatus === "confirmed" ? "#15803d" : "#a16207",
+                        fontWeight: 700,
+                        fontSize: 12
+                      }}>
+                        {product.matchStatus === "confirmed"
+                          ? "CONFIRMED CATALOGUE MATCH"
+                          : "POTENTIAL MATCH — SOME DETAILS NOT RECORDED"}
+                      </p>
+
+                      <h3 style={{ marginTop: 5 }}>{product.name}</h3>
+                      <p style={styles.muted}><b>Product code:</b> {product.code}</p>
+                      <p style={styles.muted}><b>Conductor:</b> {product.conductorMaterial || "Not listed"}</p>
+                      <p style={styles.muted}><b>Cross-section:</b> {product.crossSection || "Not listed"}</p>
+                      <p style={styles.muted}><b>Insulation:</b> {product.insulation || "Not listed"}</p>
+                      <p style={styles.muted}><b>Armour:</b> {product.armour || "Not listed"}</p>
+                      <p style={styles.muted}><b>Conductor construction:</b> {product.conductorType || "Not listed"}</p>
+                      <p style={styles.muted}><b>Cores:</b> {product.cores ?? "Not listed"}</p>
+                      <p style={styles.muted}><b>Voltage:</b> {product.voltage || "Not listed"}</p>
+                      <p style={styles.muted}><b>Temperature:</b> {product.temperature || "Not listed"}</p>
+
+                      <p style={styles.muted}><b>Current ratings:</b></p>
+                      <ul style={styles.muted}>
+                        <li>EBXL — Ground: {product.currentRatings?.ebxlGroundA ?? "Not listed"} A; Duct: {product.currentRatings?.ebxlDuctA ?? "Not listed"} A; Air: {product.currentRatings?.ebxlAirA ?? "Not listed"} A</li>
+                        <li>Chemically cured XLPE — Ground: {product.currentRatings?.chemicalXlpeGroundA ?? "Not listed"} A; Duct: {product.currentRatings?.chemicalXlpeDuctA ?? "Not listed"} A; Air: {product.currentRatings?.chemicalXlpeAirA ?? "Not listed"} A</li>
+                      </ul>
+
+                      {product.missingSpecs.length > 0 && (
+                        <div style={{
+                          background: "#fff9e9",
+                          border: "1px solid #f5d58a",
+                          borderRadius: 8,
+                          padding: 12,
+                          marginTop: 12,
+                          color: "#92400e"
+                        }}>
+                          <b>Verify these missing specifications:</b>
+                          <ul>
+                            {product.missingSpecs.map(item => (
+                              <li key={item}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      <p style={styles.muted}>{product.description}</p>
+                      <small style={{ color: "#a16207", fontWeight: 650 }}>
+                        Catalogue screening only — engineering verification required.
+                      </small>
+                    </article>
+                  </React.Fragment>
+                ))}
+              </>
+            )}
+          </section>
+        )}
 
         <div style={styles.warning}>
-          <b>Technical verification required.</b> These rule-based
-          recommendations use demo data and are not certified electrical
-          selections. Final cable selection requires verification by
-          Siechem's engineering team.
+          <b>Engineering verification required.</b> These results are catalogue
+          matches, not certified cable selections. Final selection must consider
+          applicable standards, installation conditions, voltage drop, short-circuit
+          withstand, derating and other engineering requirements.
         </div>
-
       </div>
-    </div>
+    </main>
   );
 }
 

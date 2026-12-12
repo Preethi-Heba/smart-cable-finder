@@ -157,7 +157,7 @@ export default function Assistant() {
   }
 
   return (
-    <div style={styles.page}>
+    <div className="sf-assistant-root" style={styles.page}>
       <div style={styles.container}>
         <div style={styles.header}>
           <div style={styles.icon}>✦</div>
