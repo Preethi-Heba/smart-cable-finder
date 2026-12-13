@@ -508,5 +508,12 @@
     "import_map": "./functions/siechem-sales-copilot/deno.json",
     "entrypoint": "./functions/siechem-sales-copilot/index.ts"
   }
+,
+  "send-quotation-email": {
+    "enabled": true,
+    "verify_jwt": true,
+    "import_map": "./functions/send-quotation-email/deno.json",
+    "entrypoint": "./functions/send-quotation-email/index.ts"
+  }
 }
 }
