@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
-
+import { products } from "./products";
 function Admin() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [email, setEmail] = useState("");
@@ -13,6 +13,9 @@ function Admin() {
   const [selectedEnquiry, setSelectedEnquiry] = useState(null);
   const [loadingData, setLoadingData] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
+  const [copilotLoading, setCopilotLoading] = useState(false);
+  const [copilotAnswer, setCopilotAnswer] = useState("");
+  const [copilotError, setCopilotError] = useState("");
 
   const statuses = ["New", "Contacted", "Quoted", "Closed"];
 
@@ -222,6 +225,85 @@ function Admin() {
     setPassword("");
     setEnquiries([]);
     setSelectedEnquiry(null);
+  }
+
+  async function runCopilot(task, enquiry = selectedEnquiry) {
+    setCopilotLoading(true);
+    setCopilotAnswer("");
+    setCopilotError("");
+
+    try {
+      if (task !== "business_insights" && !enquiry) {
+        throw new Error("Please select an enquiry first.");
+      }
+
+      const safeEnquiry = enquiry
+        ? {
+            name: enquiry.name,
+            company: enquiry.company,
+            product: enquiry.product,
+            application: enquiry.application,
+            voltage: enquiry.voltage,
+            crossSection: enquiry.cross_section || enquiry.crossSection,
+            quantity: enquiry.quantity,
+            message: enquiry.message,
+            status: enquiry.status,
+          }
+        : undefined;
+
+      const safeEnquiries = enquiries.map((item) => ({
+        product: item.product,
+        application: item.application,
+        voltage: item.voltage,
+        crossSection: item.cross_section || item.crossSection,
+        quantity: item.quantity,
+        status: item.status,
+        created_at: item.created_at,
+      }));
+
+      const safeProducts = products.map((item) => ({
+        code: item.code,
+        name: item.name,
+        category: item.category,
+        crossSection: item.crossSection,
+        standard: item.standard,
+        conductorMaterial: item.conductorMaterial,
+        insulation: item.insulation,
+        voltage: item.voltage,
+        cores: item.cores,
+        conductorType: item.conductorType,
+        armour: item.armour,
+        outerSheath: item.outerSheath,
+        currentRatings: item.currentRatings,
+        application: item.application,
+      }));
+
+      const { data, error } = await supabase.functions.invoke(
+        "siechem-sales-copilot",
+        {
+          body: {
+            task,
+            enquiry: safeEnquiry,
+            products: task === "business_insights" ? undefined : safeProducts,
+            enquiries:
+              task === "business_insights" ? safeEnquiries : undefined,
+          },
+        }
+      );
+
+      if (error) throw error;
+
+      setCopilotAnswer(
+        typeof data?.answer === "string"
+          ? data.answer
+          : JSON.stringify(data, null, 2)
+      );
+    } catch (error) {
+      console.error("Sales Copilot error:", error);
+      setCopilotError(error.message || "Unable to generate a response.");
+    } finally {
+      setCopilotLoading(false);
+    }
   }
 
   // Search and filter enquiries
@@ -825,6 +907,68 @@ function Admin() {
         </div>
       </div>
 
+
+      {/* AI SALES COPILOT - BUSINESS INSIGHTS */}
+      <div
+        style={{
+          marginTop: "35px",
+          marginBottom: "30px",
+          padding: "25px",
+          background: "white",
+          border: "1px solid #dce5f0",
+          borderRadius: "12px"
+        }}
+      >
+        <p style={{ color: "#078bc7", letterSpacing: "1px" }}>
+          AI-POWERED SALES ASSISTANCE
+        </p>
+
+        <h2 style={{ marginTop: "10px" }}>
+          Siechem AI Sales Copilot
+        </h2>
+
+        <p style={{ color: "#64748b", marginTop: "8px" }}>
+          Analyse customer enquiries and identify useful business insights.
+        </p>
+
+        <button
+          style={{ ...styles.button, marginTop: "18px" }}
+          onClick={() => runCopilot("business_insights")}
+          disabled={copilotLoading || enquiries.length === 0}
+        >
+          {copilotLoading ? "Analysing..." : "Generate Business Insights"}
+        </button>
+
+        {copilotError && (
+          <p style={{ color: "#dc2626", marginTop: "15px" }}>
+            {copilotError}
+          </p>
+        )}
+
+        {copilotLoading && (
+          <p style={{ color: "#64748b", marginTop: "15px" }}>
+            Analysing enquiries...
+          </p>
+        )}
+
+        {copilotAnswer && (
+          <div
+            style={{
+              marginTop: "20px",
+              padding: "18px",
+              background: "#f5f8fc",
+              borderRadius: "8px",
+              whiteSpace: "pre-wrap",
+              lineHeight: "1.7",
+              overflowWrap: "anywhere"
+            }}
+          >
+            <h3>Copilot Response</h3>
+            {copilotAnswer}
+          </div>
+        )}
+      </div>
+
       {/* CUSTOMER ENQUIRIES */}
       <h2 style={{ marginTop: "35px" }}>
         Customer Enquiries
@@ -1099,6 +1243,62 @@ function Admin() {
                 </p>
               </div>
             ))}
+
+            {/* AI SALES COPILOT ACTIONS */}
+            <div
+              style={{
+                marginTop: "25px",
+                padding: "20px",
+                background: "#f5f8fc",
+                borderRadius: "10px"
+              }}
+            >
+              <h3>AI Sales Copilot</h3>
+              <p style={{ color: "#64748b", margin: "8px 0 16px" }}>
+                AI assistance for managing this customer enquiry.
+              </p>
+
+              {[
+                ["Analyse Lead", "lead_analysis"],
+                ["Suggest Products", "product_suggestions"],
+                ["Draft Customer Reply", "draft_reply"],
+                ["Generate Follow-up", "follow_up"]
+              ].map(([label, task]) => (
+                <button
+                  key={task}
+                  style={{ ...styles.button, margin: "5px" }}
+                  disabled={copilotLoading}
+                  onClick={() => runCopilot(task, selectedEnquiry)}
+                >
+                  {label}
+                </button>
+              ))}
+
+              {copilotLoading && <p>Generating AI response...</p>}
+
+              {copilotError && (
+                <p style={{ color: "#dc2626", marginTop: "12px" }}>
+                  {copilotError}
+                </p>
+              )}
+
+              {copilotAnswer && (
+                <div
+                  style={{
+                    marginTop: "15px",
+                    padding: "15px",
+                    background: "white",
+                    borderRadius: "8px",
+                    whiteSpace: "pre-wrap",
+                    lineHeight: "1.6",
+                    overflowWrap: "anywhere"
+                  }}
+                >
+                  <strong>Copilot Response</strong>
+                  <p>{copilotAnswer}</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
